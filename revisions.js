@@ -2,19 +2,12 @@ import * as core from '../../../../script.js';
 import { getContext } from '../../../extensions.js';
 import { SWIPE_DIRECTION, SWIPE_SOURCE } from '../../../constants.js';
 import { restoreMvu, commitMvu, mergeSwipeVariables, syncMvuChat, mvuTransaction, finishMvu } from './mvu-compat.js';
+import { fingerprint, findOriginalSwipe, buildRewriteVersion, swipeVersionInfo as info } from './auto-pipeline.js';
 
 export const REVISION = 'auto_rewrite_revision';
 export const TEMP = 'auto_rewrite_temporary';
 const RECEIPT = 'st.auto-rewrite.pending:';
 export const keyOf = ctx => `${ctx.groupId ?? ''}|${ctx.characterId ?? ''}|${ctx.getCurrentChatId() ?? ''}`;
-
-function fingerprint(text) {
-    // Native swipe generation can temporarily expose an unfilled array slot.
-    if (typeof text !== 'string') return null;
-    let value = 2166136261;
-    for (let i = 0; i < text.length; i++) value = Math.imul(value ^ text.charCodeAt(i), 16777619);
-    return `${text.length}:${value >>> 0}`;
-}
 
 export function remember(job) {
     try { sessionStorage.setItem(RECEIPT + job.key, JSON.stringify({ id: job.id, index: job.index,
@@ -137,11 +130,6 @@ async function redraw(index, key, { preserve = false } = {}) {
     return pin;
 }
 
-function info(message) {
-    return { send_date: message.send_date, gen_started: message.gen_started, gen_finished: message.gen_finished,
-        extra: structuredClone(message.extra ?? {}) };
-}
-
 export async function collapse(job, result) {
     const ctx = getContext();
     if (!ownsTail(job, ctx)) throw new Error('聊天或原稿已变化，未覆盖新的聊天内容');
@@ -155,8 +143,7 @@ export async function collapse(job, result) {
     final.extra = structuredClone(result.extra ?? {});
     delete final.extra[TEMP];
     const parent = original.extra?.[REVISION];
-    const inherited = parent?.originalHash ? original.swipes.findIndex(text => fingerprint(text) === parent.originalHash) : parent?.originalSwipe;
-    const originalSwipe = Number.isInteger(inherited) && inherited >= 0 && inherited < original.swipes.length ? inherited : sourceSwipe;
+    const originalSwipe = findOriginalSwipe(original.swipes, parent, sourceSwipe);
     const rewrittenSwipe = original.swipes.length;
     final.extra[REVISION] = { id: job.id, originalSwipe, originalHash: fingerprint(original.swipes[originalSwipe]), sourceSwipe, rewrittenSwipe,
         automatic: job.automatic, timing: { ...job.timing },
@@ -182,6 +169,47 @@ export async function collapse(job, result) {
     final.swipes[final.swipe_id] = final.mes;
     final.swipe_info[final.swipe_id] = info(final);
     await ctx.saveChat();
+}
+
+// Automatic intercept commit: the held first draft stays as a swipe, the
+// rewritten text becomes the current swipe. Built as a separate object and
+// written back in one pass so no listener can observe a half-built swipe list.
+// Synchronous on purpose: the host continues its own receive/render flow right
+// after our MESSAGE_RECEIVED handler returns.
+export function commitIntercept(job, text) {
+    const ctx = getContext();
+    const source = job.source;
+    if (keyOf(ctx) !== job.key || ctx.chat[job.index] !== source || source.is_user || source.is_system
+        || source.mes !== job.attempt.text || (source.swipe_id ?? 0) !== job.attempt.swipeId) {
+        throw new Error('聊天或初版已变化，未提交重写稿');
+    }
+    const final = buildRewriteVersion(structuredClone(source), job.attempt.swipeId, job.attempt.text, text, REVISION,
+        { id: job.id, automatic: true, timing: { ...job.timing }, stopped: false, mvuPending: false });
+    for (const key of Object.keys(source)) if (!Object.hasOwn(final, key)) delete source[key];
+    Object.assign(source, final);
+    return source;
+}
+
+// Host-hook delivery commit: the patched host constructs the delivered message
+// (normal: a fresh message without swipes; swipe: the old swipes plus the
+// freshly appended current empty slot) and calls this synchronously before
+// chat events/render. The complete first draft never entered the chat, so no
+// old-object guard applies; the draft becomes the previous swipe and the
+// rewrite the current one. Must stay synchronous: the host continues its own
+// save/render flow right after this returns.
+export function commitDelivery(job, target, text) {
+    if (!target || typeof target !== 'object' || target.is_user || target.is_system) {
+        throw new Error('交付目标无效，未提交重写稿');
+    }
+    const swipes = Array.isArray(target.swipes) ? target.swipes : [];
+    const sourceSwipe = swipes.length
+        ? (Number.isInteger(target.swipe_id) && target.swipe_id >= 0 && target.swipe_id < swipes.length ? target.swipe_id : swipes.length - 1)
+        : 0;
+    const final = buildRewriteVersion(structuredClone(target), sourceSwipe, job.attempt.text, text, REVISION,
+        { id: job.id, automatic: true, timing: { ...job.timing }, stopped: false, mvuPending: false });
+    for (const key of Object.keys(target)) if (!Object.hasOwn(final, key)) delete target[key];
+    Object.assign(target, final);
+    return target;
 }
 
 export async function restore(job) {
@@ -257,9 +285,8 @@ export function versionLink(reply) {
     if (!Number.isInteger(current) || current < 0 || current >= message.swipes.length
         || typeof message.swipes[current] !== 'string') return null;
     const record = message.extra?.[REVISION];
-    const originalSwipe = record?.originalHash ? message.swipes.findIndex(text => fingerprint(text) === record.originalHash) : record?.originalSwipe;
-    if (Number.isInteger(originalSwipe) && originalSwipe >= 0
-        && originalSwipe < message.swipes.length && originalSwipe !== current) {
+    const originalSwipe = findOriginalSwipe(message.swipes, record, null);
+    if (originalSwipe !== null && originalSwipe !== current) {
         return { target: originalSwipe, label: '查看原稿', original: false };
     }
     for (let i = message.swipes.length - 1; i >= 0; i--) {

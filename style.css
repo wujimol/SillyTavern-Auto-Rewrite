@@ -348,8 +348,24 @@ button.auto-rewrite-combo-btn.is-loading { opacity: 1; color: #d5cbff; }
 .auto-rewrite-label { display: flex; flex-direction: column; gap: 6px; margin: 0; font-size: .84em; }
 .auto-rewrite-controls textarea { width: 100%; min-height: 96px; box-sizing: border-box; margin: 0; padding: 8px 10px; border-radius: 10px; resize: vertical; font: inherit; font-size: .92em; line-height: 1.55; }
 .auto-rewrite-note { margin: 0; opacity: .55; font-size: .74em; line-height: 1.45; }
+.auto-rewrite-cancel-rules { display: flex; flex-direction: column; gap: 4px; }
+.auto-rewrite-cancel-regex-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.auto-rewrite-cancel-regex-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.auto-rewrite-cancel-regex-row input {
+    flex: 1; min-width: 0; height: 32px; box-sizing: border-box; margin: 0;
+    padding: 0 10px; border: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor, rgba(255,255,255,.16)) 60%, rgba(182,164,248,.28));
+    border-radius: 8px; background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(16,15,28,.24));
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.05); color: inherit; caret-color: currentColor;
+    font: inherit; font-size: .92em; white-space: nowrap; overflow-x: auto;
+}
+.auto-rewrite-cancel-regex-row input::placeholder { color: inherit; opacity: .48; }
+.auto-rewrite-cancel-regex-row .auto-rewrite-combo-btn { flex: none; width: 26px; height: 26px; margin: 0; font-size: .82em; }
+button.auto-rewrite-cancel-regex-add {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; align-self: flex-start;
+    width: auto; min-height: 0; height: 26px; margin: 2px 0 0; padding: 0 9px; border-radius: 8px; font-size: .76em;
+}
 .auto-rewrite-status { margin: 0; opacity: .8; font-size: .76em; line-height: 1.4; }
-.auto-rewrite-actions button:focus-visible, .auto-rewrite-controls input:not(.auto-rewrite-combo input):not(.auto-rewrite-menu-search input):focus-visible, .auto-rewrite-dialog button:focus-visible { outline: 2px solid #b6a4f8; outline-offset: 3px; }
+.auto-rewrite-actions button:focus-visible, .auto-rewrite-controls input:not(.auto-rewrite-combo input):not(.auto-rewrite-menu-search input):focus-visible, .auto-rewrite-controls textarea:focus-visible, .auto-rewrite-dialog button:focus-visible { outline: 2px solid #b6a4f8; outline-offset: 3px; }
 @media (max-width: 640px) {
     #chat > .mes > .auto-rewrite-actions {
         padding: 0 66px 0 46px;

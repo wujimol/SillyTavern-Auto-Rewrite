@@ -4,6 +4,7 @@ import { SWIPE_DIRECTION, SWIPE_SOURCE } from '../../../constants.js';
 import { getRegexedString, regex_placement } from '../../regex/engine.js';
 import { REVISION, keyOf } from './revisions.js';
 import { restoreMvu, commitMvu, mergeSwipeVariables, finishMvu, mvuTransaction } from './mvu-compat.js';
+import { fingerprint, findOriginalSwipe } from './auto-pipeline.js';
 
 const TRANSACTION = 'auto_rewrite_inplace';
 const clone = value => structuredClone(value);
@@ -11,12 +12,6 @@ const info = message => ({ send_date: message.send_date, gen_started: message.ge
     gen_finished: message.gen_finished, extra: clone(message.extra ?? {}) });
 const usable = message => message && !message.is_user && !message.is_system
     && Boolean(message.mes?.trim()) && message.mes.trim() !== '...';
-const fingerprint = text => {
-    if (typeof text !== 'string') return null;
-    let value = 2166136261;
-    for (let i = 0; i < text.length; i++) value = Math.imul(value ^ text.charCodeAt(i), 16777619);
-    return `${text.length}:${value >>> 0}`;
-};
 
 export const canRewriteInplace = () => getContext().mainApi === 'openai'
     && typeof getContext().setExtensionPrompt === 'function' && typeof getContext().swipe?.to === 'function';
@@ -211,9 +206,7 @@ export async function commitInplace(job, result) {
     delete final.extra[TRANSACTION];
     delete final.extra.auto_rewrite_mvu;
     const parent = original.extra?.[REVISION];
-    let originalSwipe = parent?.originalHash ? original.swipes.findIndex(text => fingerprint(text) === parent.originalHash)
-        : Number.isInteger(parent?.originalSwipe) ? parent.originalSwipe : job.attempt.swipeId;
-    if (originalSwipe < 0 || originalSwipe >= original.swipes.length) originalSwipe = job.attempt.swipeId;
+    const originalSwipe = findOriginalSwipe(original.swipes, parent, job.attempt.swipeId);
     final.extra[REVISION] = { id: job.id, originalSwipe, originalHash: fingerprint(original.swipes[originalSwipe]),
         sourceSwipe: job.attempt.swipeId, rewrittenSwipe: original.swipes.length,
         automatic: job.automatic, timing: { ...job.timing }, inplace: true,
